@@ -1,0 +1,875 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>训练计划编辑器</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101012;color:#eee;font:16px/1.6 "Microsoft YaHei",sans-serif}
+main{display:flex;align-items:flex-start;gap:36px;justify-content:center;padding:24px 12px}
+aside{width:286px;position:sticky;top:20px;max-height:calc(100vh - 40px);overflow:auto;padding:0 6px}
+h1{font-size:24px;margin:0 0 12px}
+p{color:#c6c3d0;font-size:15px;margin:12px 0}
+button{font:inherit;font-weight:bold;color:#eee;background:#393541;border:0;border-radius:10px;cursor:pointer;padding:10px;width:100%;margin:5px 0}
+button:hover{filter:brightness(1.12)}
+button:disabled{opacity:.48;cursor:default}
+#project,#choose{background:#c2aeff;color:#201936}
+dialog{width:min(420px,94vw);background:#242329;color:#eee;border:1px solid #514961;border-radius:18px;padding:24px}
+dialog::backdrop{background:#0a0910d9}
+dialog h2{margin:0}
+dialog button{width:100%}
+#source,#openError{color:#d5c8ff;overflow-wrap:anywhere}
+#selection{position:absolute;pointer-events:none;outline:2px dashed #91ffe9;background:#8affee18}
+section.picking canvas{cursor:crosshair;touch-action:none}
+section.picking #items{pointer-events:none}
+#cover[aria-pressed=true]{background:#6248a3}
+section{position:relative;width:min(100%,530px);box-shadow:0 4px 30px #0006}
+canvas{display:block;width:100%;cursor:text}
+#editor{position:absolute;background:#242131;color:#fff;border:2px solid #c2aeff;border-radius:6px;outline:none;padding:4px 6px;font-family:inherit;transform:translateY(-50%)}
+.pair{display:flex;gap:8px}
+.pair button{font-size:15px;flex:1}
+#tools{background:#242329;padding:12px;border-radius:12px;margin:8px 0}
+#tools label{display:flex;align-items:center;gap:10px;margin:6px 0}
+#tools input[type=range]{min-width:0;flex:1;accent-color:#c2aeff}
+#tools input[type=color]{border:none;border-radius:5px;padding:1px;background:#67616f;cursor:pointer}
+#remove,#removeRow{color:#ffb4bc;background:#482d36}
+#tools button{padding:6px;font-size:14px}
+#dimensions{display:flex;gap:10px}
+#dimensions input{width:82px;background:#18171d;border:1px solid #635b73;border-radius:6px;color:white;padding:6px;font:inherit}
+#frames{width:100%;padding:6px;background:#292632;color:#eee;border:1px solid #635b73;border-radius:6px}
+.frameSize{right:-12px;bottom:-12px;cursor:nwse-resize}
+.item:not(.hasFrame) .frameSize{display:none}
+.item.frame{cursor:move}
+.item.selected{z-index:1}
+#editor{z-index:2}
+.grip{display:none;position:absolute;width:26px;height:26px;border-radius:50%;background:#c2aeff;color:#191420;align-items:center;justify-content:center;font:bold 18px/1 sans-serif;box-shadow:0 1px 5px #0009;touch-action:none}
+.selected .grip{display:flex}
+.resize{right:-13px;bottom:-13px;cursor:nwse-resize}
+.rotate{top:-32px;left:calc(50% - 13px);cursor:grab}
+.item{position:absolute;cursor:move;touch-action:none;user-select:none;outline-offset:2px}
+.item:hover,.item.selected{outline:2px dashed #c2aeff}
+.item.selected{outline-style:solid}
+#status{color:#d5c8ff}
+#snap{accent-color:#c2aeff}
+#guides{position:absolute;inset:0;z-index:3;pointer-events:none}
+#guides i{position:absolute;background:#64f5dc;box-shadow:0 0 2px #111}
+#guideX{top:0;height:100%;width:1px}
+#guideY{left:0;width:100%;height:1px}
+@media(max-width:760px){main{display:block;padding:10px}aside,section{position:relative;top:auto;width:100%;max-width:530px;margin:auto}aside{margin-bottom:10px;max-height:none}button{width:49%;font-size:14px}p{font-size:14px;margin:4px 0}h1{font-size:20px;margin:0}}
+</style>
+<dialog id="start">
+<h2>从哪里开始？</h2>
+<p>打开以前的训练图或 HTML 副本。可编辑 PNG 能还原文字和贴纸，普通图片可框选改字。</p>
+<button id="choose">选择历史图片或副本</button>
+<button id="template">使用原始模板</button>
+<button id="cancelOpen" hidden>返回当前计划</button>
+<p id="openError" role="status"></p>
+</dialog>
+<input id="sourceFile" type="file" accept="image/png,image/jpeg,image/webp,.html,.htm" hidden>
+<main>
+<aside>
+<h1>训练计划编辑器</h1>
+<button id="open">打开其他计划</button>
+<p id="source"></p>
+<button id="cover" hidden aria-pressed="false">框选改字</button>
+<button id="undo" disabled title="Ctrl+Z 或 ⌘Z">↶ 撤销上一步</button>
+<p>直接拖动文字或图片。点文字修改，回车确认，Esc 取消。</p>
+<label><input id="snap" type="checkbox" checked> 拖动时自动对齐</label>
+<p>绿线表示已对齐。按住 Alt 自由拖动。选中后用方向键移动 1 像素，按住 Shift 移动 10 像素。</p>
+<div class="pair"><button id="add">＋ 文本框</button><button id="sticker">＋ 图片贴纸</button></div>
+<div class="pair"><button id="addNote">＋ 同款备注</button><button id="addFrame">＋ 背景框</button></div>
+<select id="frames" hidden aria-label="选择独立背景框"></select>
+<input id="file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+<p>拖动 ↘ 调整背景宽高或缩放插图，拖动 ↻ 旋转插图。取消“透明”后可分离背景框。</p>
+<div id="tools" hidden>
+<div id="sizeTools"><label><span id="sizeName">大小</span><input id="size" type="range" min="24" max="140"><output id="sizeValue"></output></label></div>
+<div id="textTools">
+<div id="inkTools"><label>文字颜色<input id="color" type="color" value="#c2aeff"></label></div>
+<div class="pair"><label>背景颜色<input id="bg" type="color" value="#383047"></label><div id="transparentTools"><label><input id="clearBg" type="checkbox">透明</label></div></div>
+<div id="frameTools">
+<div id="dimensions"><label>宽<input id="frameW" type="number" min="24" max="1206"></label><label>高<input id="frameH" type="number" min="24" max="2622"></label></div>
+<button id="split">分离背景框</button>
+</div>
+</div>
+<label id="rotationTools" style="display:none">旋转<input id="angle" type="range" min="-180" max="180"><output id="degrees"></output></label>
+<button id="removeRow" hidden>删除整行注释</button>
+<button id="remove">删除选中元素</button>
+</div>
+<button id="restore" hidden>恢复上次删除</button>
+<button id="project">保存可编辑 PNG</button>
+<button id="save">保存 HTML 副本</button>
+<button id="png">导出普通 PNG 分享</button>
+<p>可编辑文件含底图和编辑数据，请保留原文件。发给别人时建议导出普通 PNG。</p>
+<p id="status" role="status"></p>
+</aside>
+<section><canvas width="1206" height="2622" aria-label="训练计划，点击文字编辑"></canvas><div id="items"><div id="backs"></div><div id="originals"></div><div id="extras"></div></div><input id="editor" hidden aria-label="修改选中的文字" autocomplete="off">
+<div id="selection" hidden></div>
+<div id="guides" aria-hidden="true"><i id="guideX" hidden></i><i id="guideY" hidden></i></div></section>
+</main>
+<script>
+const get=id=>document.getElementById(id)
+const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d'), input=get('editor')
+const statusLine=document.querySelector('#status'), fields=[]
+const values=JSON.parse(document.body.dataset.values||'{}')
+const white='#f2f1f5',purple='#c2aeff',accent='#a47cff'
+const items=JSON.parse(document.body.dataset.items||'[]')
+const styles=JSON.parse(document.body.dataset.styles||'{}'),removed=[]
+const defaultNotes=[['有氧','快走 4 分钟，搭配动作 1 分钟，重复 6 轮。'],['深蹲','双脚踩稳，膝盖或腰疼就停下来。']]
+const notes=JSON.parse(document.body.dataset.notes||'null')||defaultNotes.slice()
+let baseImage=null
+const images=new WeakMap(),handles=new WeakMap(),bounds=new WeakMap()
+let active=null,dirty=false,selected=null
+function box(x,y,w,h,color,r=0){
+  ctx.fillStyle=color
+  ctx.beginPath()
+  ctx.roundRect(x,y,w,h,r)
+  ctx.fill()
+}
+function label(text,x,y,w,size,color=white,bold=false,align='left',badge=null){
+  const id=fields.length
+  const style=styles[id]??={id,size,color,bg:badge?'#383047':''}
+  fields.push({x,y,w,style,bold,align,badge})
+  values[id]??=text
+}
+function drawTemplate(){
+  label('2026 年 12 月 16 日',70,203,615,52,purple,true)
+  label('体重 81.4 kg',687,203,449,52,purple,true,'right')
+  box(38,298,1130,861,'#252527',29)
+  const week=[
+    ['周一','力量＋核心','30～40 分钟'],['周二','原地快走＋侧向并步','30 分钟'],
+    ['周三','力量＋核心','30～40 分钟'],['周四','原地快走＋交替抬膝','30 分钟'],
+    ['周五','力量＋核心','30～40 分钟'],['周六','户外散步','30 分钟'],['周日','休息或轻松拉伸','0～10 分钟']
+  ]
+  week.forEach(([day,task,time],i)=>{
+    const y=378+117*i,bold=[0,2,4].includes(i)
+    if(bold)box(56,y-53,1094,106,'#362f48',16)
+    label(day,93,y,130,48,purple,true)
+    box(235,y-26,4,52,'#564e62',2)
+    label(task,287,y,536,48,white,bold)
+    label(time,823,y,290,45,white,false,'right')
+  })
+  box(38,1200,1130,1028,'#252527',29)
+  box(89,1249,12,64,accent,6)
+  label('力量与核心训练动作',131,1281,572,56,white,true)
+  label('周一 · 周三 · 周五',710,1281,404,42,accent,true,'right')
+  function rule(y){box(92,y,1022,2,'#41404e')}
+  rule(1362)
+  label('热身',94,1434,140,44,purple,true)
+  label('原地踏步 3 分钟，然后依次完成以下动作',237,1434,890,42)
+  rule(1506)
+  const exercises=[['深蹲','10 次'],['臀桥','12 次'],['死虫式','每侧 7 次'],['鸟狗式','每侧 7 次'],['跪姿俯卧撑','5 次']]
+  exercises.forEach(([name,reps],i)=>{
+    const y=1564+115*i
+    label(String(i+1),93,y,70,41,purple,true,'center',{h:70,r:35})
+    label(name,196,y,367,49,white,true)
+    label(reps,569,y,303,48,purple,true,'right')
+    label('×',891,y,76,44,'#aba5b1',false,'center')
+    label('4 组',974,y,139,48,purple,true,'right')
+    rule(y+57)
+  })
+  label('间歇',94,2151,140,44,purple,true)
+  label('组间休息 1 分钟，全部做完再拉伸 3 分钟',237,2151,890,42)
+}
+function render(){
+  fields.length=0
+  box(0,0,1206,2622,'#1b1b1d')
+  if(baseImage){
+    const ratio=Math.min(canvas.width/baseImage.width,canvas.height/baseImage.height)
+    const w=ratio*baseImage.width,h=ratio*baseImage.height
+    ctx.drawImage(baseImage,(1206-w)/2,(2622-h)/2,w,h)
+  }else drawTemplate()
+  const first=fields.length
+  const count=notes.filter((_,i)=>!styles[first+i*2]?.deleted||!styles[first+i*2+1]?.deleted).length
+  const gap=count>3?Math.floor(282/(count-1)):118
+  let y=count>3?2280:count===3?2309:2334
+  for(const [tag,note] of notes){
+    const start=fields.length
+    label(tag,42,y,174,42,purple,true,'center',{h:82,r:14})
+    label(note,247,y,919,42)
+    const row=[styles[start],styles[start+1]]
+    fields[start].row=fields[start+1].row=row
+    if(row.some(s=>!s.deleted))y+=gap
+  }
+  for(const item of items)if(item.frame)drawFrame(item)
+  for(const f of fields)drawText(f.style,f)
+  for(const item of items)if(!item.frame){
+    if(item.src)drawImage(item)
+    else drawText(item)
+  }
+}
+// 保留对象引用，复用已加载的贴纸、拖动手柄和删除恢复操作。
+const undoStack=[]
+let currentState,savedState,groupKey=null
+function snapshot(){
+  const objects=[...Object.values(styles),...items]
+  return {
+    values:{...values},styles:{...styles},items:items.slice(),notes:notes.slice(),
+    removed:removed.slice(),props:objects.map(obj=>[obj,{...obj}])
+  }
+}
+function replaceProps(obj,props){
+  for(const key of Object.keys(obj))if(!(key in props))delete obj[key]
+  Object.assign(obj,props)
+}
+function updateUndo(){
+  get('undo').disabled=!undoStack.length&&input.hidden
+  get('undo').textContent='↶ 撤销上一步'+(undoStack.length?'（'+undoStack.length+'）':'')
+}
+function changed(group=null){
+  if(!group||group!==groupKey){
+    undoStack.push(currentState)
+    if(undoStack.length>50)undoStack.shift()
+  }
+  groupKey=group
+  dirty=true
+  statusLine.textContent='有未保存的修改'
+  render()
+  currentState=snapshot()
+  updateUndo()
+}
+function undo(){
+  input.blur()
+  if(!undoStack.length)return
+  hideGuides()
+  const state=undoStack.pop()
+  groupKey=null
+  const previousSelection=selected
+  select(null)
+  replaceProps(values,state.values)
+  replaceProps(styles,state.styles)
+  for(const [obj,props] of state.props)replaceProps(obj,props)
+  items.splice(0,items.length,...state.items)
+  notes.splice(0,notes.length,...state.notes)
+  removed.splice(0,removed.length,...state.removed)
+  get('restore').hidden=!removed.length
+  for(const layer of get('items').children)layer.replaceChildren()
+  for(const style of Object.values(styles))get('originals').append(handles.get(style))
+  for(const item of items)get(item.frame?'backs':'extras').append(handles.get(item))
+  listFrames()
+  render()
+  if(previousSelection&&!previousSelection.deleted&&handles.get(previousSelection).isConnected)select(previousSelection)
+  currentState=state
+  dirty=currentState!==savedState
+  statusLine.textContent=dirty?'已撤销，仍有未保存的修改':'已撤销，已回到保存时的状态'
+  updateUndo()
+}
+get('undo').onclick=undo
+// 同一次拖动会产生多次 input，点击滑轨还可能在拖动结束前触发 change。
+for(const control of get('tools').querySelectorAll('input[type=range],input[type=color]')){
+  control.onpointerdown=control.onkeydown=()=>{groupKey=null}
+  if(control.type==='color')control.onchange=()=>{groupKey=null}
+}
+const clamp=(v,length,total)=>Math.max(length/2,Math.min(total-length/2,v))
+function position(item,x,y,w,h,angle=0){
+  const node=handles.get(item)
+  const cos=Math.abs(Math.cos(angle)),sin=Math.abs(Math.sin(angle))
+  bounds.set(item,{x,y,w:w*cos+h*sin,h:w*sin+h*cos})
+  node.classList.toggle('hasFrame',!!item.bg)
+  Object.assign(node.style,{left:(x-w/2)/1206*100+'%',top:(y-h/2)/2622*100+'%',width:w/1206*100+'%',height:h/2622*100+'%',transform:'rotate('+angle+'rad)'})
+}
+function drawFrame(item){
+  const w=item.bw,h=item.bh
+  item.x=clamp(item.x,w,1206)
+  item.y=clamp(item.y,h,2622)
+  box(item.x-w/2,item.y-h/2,w,h,item.bg,item.radius)
+  position(item,item.x,item.y,w,h)
+}
+function drawText(item,f){
+  if(!handles.has(item))attach(item)
+  handles.get(item).hidden=!!item.deleted
+  if(item.deleted)return
+  const str=f?values[item.id]:item.text
+  const align=f?.align||'center'
+  ctx.font=((f?.bold??true)?'bold ':'')+item.size+'px "Microsoft YaHei","PingFang SC",sans-serif'
+  ctx.textAlign=align
+  ctx.textBaseline='middle'
+  const natural=ctx.measureText(str).width
+  const width=f?f.w:Math.min(1174,Math.max(70,natural+20))
+  const height=f?(f.badge?.h||Math.min(item.size+26,96)):item.size*1.35
+  const tw=Math.min(natural,f?width:width-16)
+  const offset=(width-tw)/2*(align==='left'?-1:align==='right'?1:0)
+  const originX=f?f.x+width/2+offset:item.x
+  const originY=f?f.y:item.y
+  if(item.bg){
+    item.bw??=f&&!f.badge?Math.max(70,tw+20):width
+    item.bh??=height
+    item.radius??=f?.badge?.r??10
+  }
+  const w=item.bg?item.bw:Math.max(60,tw+12),h=item.bg?item.bh:height
+  const x=clamp(originX+(item.dx||0),Math.max(tw,w),1206)
+  const y=clamp(originY+(item.dy||0),Math.max(item.size,h),2622)
+  if(f){item.dx=x-originX;item.dy=y-originY}
+  else{item.x=x;item.y=y}
+  if(item.bg)box(x-w/2,y-h/2,w,h,item.bg,item.radius)
+  ctx.fillStyle=item.color
+  const left=x+(align==='left'?-tw/2:align==='right'?tw/2:0)
+  ctx.fillText(str,left,y+(f?2:0),item.cover?Math.max(8,w-12):f?width:width-16)
+  position(item,x,y,w,h)
+}
+function drawImage(item){
+  const img=images.get(item)
+  if(!img)return
+  const scale=item.size/Math.max(img.width,img.height)
+  let w=img.width*scale,h=img.height*scale
+  const angle=(item.angle||0)*Math.PI/180
+  const cos=Math.abs(Math.cos(angle)),sin=Math.abs(Math.sin(angle))
+  const fit=Math.min(1,canvas.width/(w*cos+h*sin))
+  w*=fit
+  h*=fit
+  item.x=clamp(item.x,w*cos+h*sin,canvas.width)
+  item.y=clamp(item.y,h*cos+w*sin,canvas.height)
+  ctx.save()
+  ctx.translate(item.x,item.y)
+  ctx.rotate(angle)
+  ctx.drawImage(img,-w/2,-h/2,w,h)
+  ctx.restore()
+  position(item,item.x,item.y,w,h,angle)
+}
+function syncFrame(){
+  get('frameTools').hidden=!selected.bg
+  if(!selected.bg)return
+  get('frameW').value=Math.round(selected.bw)
+  get('frameH').value=Math.round(selected.bh)
+}
+function syncControls(){
+  get('size').value=selected.size
+  get('sizeValue').value=selected.size
+  get('angle').value=selected.angle||0
+  get('degrees').value=(selected.angle||0)+'°'
+}
+function select(item){
+  if(selected)handles.get(selected)?.classList.remove('selected')
+  selected=item
+  get('tools').hidden=!item
+  if(!item)return
+  const field=fields[item.id]
+  handles.get(item).classList.add('selected')
+  get('sizeTools').hidden=get('inkTools').hidden=get('transparentTools').hidden=get('split').hidden=!!item.frame
+  get('removeRow').hidden=!field?.row
+  get('sizeName').textContent=item.src?'大小':'字号'
+  get('size').max=item.src?1120:field?80:140
+  if(!item.frame)syncControls()
+  get('textTools').hidden=!!item.src
+  get('rotationTools').style.display=item.src?'flex':'none'
+  if(!item.src){
+    if(!item.frame)get('color').value=item.color
+    get('bg').value=item.bg||'#383047'
+    get('clearBg').checked=!item.bg
+    syncFrame()
+  }
+}
+function hideGuides(){
+  get('guideX').hidden=get('guideY').hidden=true
+}
+// 用画布坐标计算对齐位置，吸附范围按屏幕像素换算。
+function snapAxis(drag,axis,delta,crossDelta,tolerance){
+  const horizontal=axis==='x'
+  const size=horizontal?'w':'h',other=horizontal?'y':'x'
+  const limit=horizontal?canvas.width:canvas.height
+  const guide=get(horizontal?'guideX':'guideY')
+  const start=drag.origin,half=start[size]/2
+  const center=start[axis]+delta
+  let best=Infinity,offset=0,line
+  function match(target,side,distance){
+    const shift=target-(center+side*half)
+    if(Math.abs(shift)>tolerance||center+shift<half||center+shift>limit-half)return
+    const score=Math.abs(shift)+Math.min(distance/500,2)
+    if(score<best){
+      best=score
+      offset=shift
+      line=target
+    }
+  }
+  match(limit/2,0,0)
+  for(const target of drag.targets){
+    const distance=Math.abs(target[other]-start[other]-crossDelta)
+    match(target[axis],0,distance)
+    // 高度略有差异的同一行文字优先对齐行中心。
+    if(!horizontal&&Math.abs(target.y-center)<=tolerance)continue
+    match(target[axis]-target[size]/2,-1,distance)
+    match(target[axis]+target[size]/2,1,distance)
+  }
+  guide.hidden=line===undefined
+  if(!guide.hidden)guide.style[horizontal?'left':'top']=line/limit*100+'%'
+  return delta+offset
+}
+function moveTo(item,x,y){
+  if(item.id!==undefined){item.dx=x;item.dy=y}
+  else{item.x=x;item.y=y}
+}
+function attach(item){
+  const node=document.createElement('div')
+  node.className=item.frame?'item frame':'item'
+  if(item.src)node.innerHTML='<span class="grip rotate" title="旋转">↻</span><span class="grip resize" title="等比缩放">↘</span>'
+  else node.innerHTML='<span class="grip frameSize" title="调整背景宽高">↘</span>'
+  handles.set(item,node)
+  const layer=item.frame?'backs':item.id!==undefined?'originals':'extras'
+  get(layer).append(node)
+  let drag=null
+  node.onpointerdown=e=>{
+    if(e.button!==0||!e.isPrimary)return
+    input.blur()
+    if(!node.isConnected)return
+    node.setPointerCapture(e.pointerId)
+    const rect=node.getBoundingClientRect()
+    const cx=rect.left+rect.width/2,cy=rect.top+rect.height/2
+    drag={x:e.clientX,y:e.clientY,startX:item.dx??item.x,startY:item.dy??item.y,moved:false,cx,cy,
+      origin:bounds.get(item),
+      bw:item.bw,bh:item.bh,
+      mode:e.target===node?'move':e.target.classList[1],size:item.size,angle:item.angle||0,
+      radius:Math.max(1,Math.hypot(e.clientX-cx,e.clientY-cy)),direction:Math.atan2(e.clientY-cy,e.clientX-cx)}
+    if(drag.mode==='move'){
+      drag.targets=[...Object.values(styles),...items]
+        .filter(t=>t!==item&&!t.deleted&&bounds.has(t)).map(t=>bounds.get(t))
+    }
+  }
+  node.onpointermove=e=>{
+    if(!drag||!node.hasPointerCapture(e.pointerId))return
+    const dx=e.clientX-drag.x,dy=e.clientY-drag.y
+    if(!drag.moved&&Math.hypot(dx,dy)<4)return
+    drag.moved=true
+    const scale=canvas.width/canvas.getBoundingClientRect().width
+    const rx=e.clientX-drag.cx,ry=e.clientY-drag.cy
+    if(drag.mode==='frameSize'){
+      setFrame(item,drag.bw+dx*scale*2,drag.bh+dy*scale*2)
+      syncFrame()
+    }else if(drag.mode==='resize'){
+      item.size=Math.max(24,Math.min(1120,Math.round(drag.size*Math.hypot(rx,ry)/drag.radius)))
+      syncControls()
+    }else if(drag.mode==='rotate'){
+      const delta=(Math.atan2(ry,rx)-drag.direction)*180/Math.PI
+      item.angle=(Math.round(drag.angle+delta)+540)%360-180
+      syncControls()
+    }else{
+      let tx=dx*scale,ty=dy*scale
+      if(get('snap').checked&&!e.altKey){
+        tx=snapAxis(drag,'x',dx*scale,dy*scale,4*scale)
+        ty=snapAxis(drag,'y',dy*scale,dx*scale,4*scale)
+      }else hideGuides()
+      moveTo(item,drag.startX+tx,drag.startY+ty)
+    }
+    changed(drag)
+  }
+  node.onpointerup=()=>{
+    hideGuides()
+    if(!drag)return
+    select(item)
+    if(!drag.moved&&!item.src&&!item.frame&&drag.mode==='move')edit(item.id??item)
+    drag=null
+  }
+  node.onpointercancel=node.onlostpointercapture=()=>{drag=null;hideGuides()}
+}
+function listFrames(){
+  const menu=get('frames')
+  menu.replaceChildren(new Option('选择独立背景框…',''))
+  items.forEach((item,i)=>{
+    if(item.frame)menu.add(new Option('背景框 '+menu.length+' · '+item.bg,i))
+  })
+  menu.hidden=menu.length===1
+}
+get('frames').onchange=e=>{
+  if(e.target.value!=='')select(items[e.target.value])
+  e.target.value=''
+}
+function addItem(item){
+  if(item.x===undefined){
+    const rect=canvas.getBoundingClientRect()
+    const middle=(Math.max(0,rect.top)+Math.min(innerHeight,rect.bottom))/2
+    item.x=canvas.width/2
+    item.y=(middle-rect.top)*canvas.height/rect.height
+  }
+  items.push(item)
+  attach(item)
+  if(item.frame)listFrames()
+  changed()
+  select(item)
+  if(!item.src&&!item.frame)edit(item)
+}
+get('addFrame').onclick=()=>addItem({frame:true,bw:260,bh:90,bg:'#383047',radius:14})
+get('split').onclick=()=>{
+  const {x,y}=bounds.get(selected)
+  const {bw,bh,bg,radius}=selected
+  selected.bg=''
+  addItem({frame:true,bw,bh,bg,radius,x,y})
+}
+get('addNote').onclick=()=>{
+  const rows=fields.filter(f=>f.row&&f.row[0]===f.style&&f.row.some(s=>!s.deleted))
+  if(rows.length>=4){
+    statusLine.textContent='底部已放满 4 行。请先删除一行，或用文本框自由排版。'
+    return
+  }
+  notes.push(['备注','点击这里填写备注'])
+  changed()
+  const note=fields.at(-1).style
+  select(note)
+  handles.get(note).scrollIntoView({block:'nearest'})
+  edit(note.id)
+}
+get('add').onclick=()=>addItem({text:'新文本框',size:54,color:purple})
+get('size').oninput=e=>{selected.size=Number(e.target.value);syncControls();changed(e.target)}
+get('angle').oninput=e=>{selected.angle=Number(e.target.value);syncControls();changed(e.target)}
+get('color').oninput=e=>{selected.color=e.target.value;changed(e.target)}
+function setFrame(item,w,h){
+  item.bw=Math.min(1206,Math.max(24,Math.round(w)))
+  item.bh=Math.min(2622,Math.max(24,Math.round(h)))
+}
+get('frameW').onchange=get('frameH').onchange=()=>{
+  setFrame(selected,Number(get('frameW').value)||selected.bw,Number(get('frameH').value)||selected.bh)
+  changed()
+  syncFrame()
+}
+get('bg').oninput=e=>{
+  selected.bg=e.target.value
+  get('clearBg').checked=false
+  changed(e.target)
+  syncFrame()
+  if(selected.frame)listFrames()
+}
+get('clearBg').onchange=e=>{selected.bg=e.target.checked?'':get('bg').value;changed();syncFrame()}
+function deleteFields(group){
+  const targets=group.filter(s=>!s.deleted)
+  targets.forEach(s=>s.deleted=true)
+  removed.push(()=>targets.forEach(s=>s.deleted=false))
+  get('restore').hidden=false
+  select(null)
+  changed()
+}
+function removeItem(item){
+  if(item.id!==undefined)return deleteFields([item])
+  select(null)
+  const index=items.indexOf(item)
+  items.splice(index,1)
+  const node=handles.get(item),parent=node.parentNode,next=node.nextSibling
+  node.remove()
+  listFrames()
+  removed.push(()=>{
+    items.splice(index,0,item)
+    parent.insertBefore(node,next)
+    listFrames()
+  })
+  get('restore').hidden=false
+  changed()
+}
+get('restore').onclick=()=>{
+  select(null)
+  removed.pop()()
+  get('restore').hidden=!removed.length
+  changed()
+}
+get('removeRow').onclick=()=>deleteFields(fields[selected.id].row)
+get('remove').onclick=()=>{if(selected)removeItem(selected)}
+document.addEventListener('keydown',e=>{
+  if(e.isComposing||get('start').open)return
+  if(e.key==='Escape')setPicking(false)
+  if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==='z'){
+    if(e.target.type==='number')return
+    if(e.target===input&&input.value!==(typeof active==='object'?active.text:values[active]))return
+    e.preventDefault()
+    undo()
+    return
+  }
+  if(e.key==='Delete'&&selected&&input.hidden)removeItem(selected)
+  if(!selected||!input.hidden||e.target.matches('input,select,textarea')||e.ctrlKey||e.metaKey||e.altKey)return
+  const step={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key]
+  if(!step)return
+  e.preventDefault()
+  const amount=e.shiftKey?10:1
+  moveTo(selected,(selected.dx??selected.x)+step[0]*amount,(selected.dy??selected.y)+step[1]*amount)
+  changed()
+})
+get('sticker').onclick=()=>get('file').click()
+get('file').onchange=async e=>{
+  const file=e.target.files[0]
+  if(!file)return
+  e.target.value=''
+  try{
+    const bitmap=await createImageBitmap(file)
+    const tmp=document.createElement('canvas')
+    const ratio=Math.min(1,1206/Math.max(bitmap.width,bitmap.height))
+    tmp.width=Math.max(1,Math.round(bitmap.width*ratio))
+    tmp.height=Math.max(1,Math.round(bitmap.height*ratio))
+    tmp.getContext('2d').drawImage(bitmap,0,0,tmp.width,tmp.height)
+    bitmap.close()
+    const item={src:tmp.toDataURL(),size:240}
+    images.set(item,await loadImage(item.src))
+    addItem(item)
+  }catch{
+    statusLine.textContent='图片读取失败，请选择有效的 PNG、JPG、WebP 或 GIF 图片。'
+  }
+}
+// 普通图片仅作底图，框选后用选区左上角的颜色遮住旧字。
+let pickStart=null
+function setPicking(on){
+  pickStart=null
+  select(null)
+  canvas.parentElement.classList.toggle('picking',on)
+  get('selection').hidden=true
+  get('cover').setAttribute('aria-pressed',String(on))
+  get('cover').textContent=on?'取消框选':'框选改字'
+  if(on)statusLine.textContent='从旧字左上方的空白处开始拖框，松开后输入新文字。'
+}
+get('cover').onclick=()=>setPicking(!canvas.parentElement.classList.contains('picking'))
+function point(e){
+  const rect=canvas.getBoundingClientRect()
+  return [clamp((e.clientX-rect.left)*1206/rect.width,0,1205),clamp((e.clientY-rect.top)*2622/rect.height,0,2621)]
+}
+function area(e){
+  const [a,b]=pickStart,[x,y]=point(e)
+  return {left:Math.min(a,x),top:Math.min(b,y),w:Math.abs(x-a),h:Math.abs(y-b)}
+}
+canvas.onpointerdown=e=>{
+  if(!canvas.parentElement.classList.contains('picking')||e.button!==0||!e.isPrimary)return
+  pickStart=point(e)
+  canvas.setPointerCapture(e.pointerId)
+}
+canvas.onpointermove=e=>{
+  if(!pickStart)return
+  const {left,top,w,h}=area(e)
+  const rect=get('selection')
+  rect.hidden=false
+  Object.assign(rect.style,{left:left/1206*100+'%',top:top/2622*100+'%',width:w/1206*100+'%',height:h/2622*100+'%'})
+}
+canvas.onpointercancel=()=>{if(pickStart)setPicking(false)}
+canvas.onpointerup=e=>{
+  if(!pickStart)return
+  const {left,top,w,h}=area(e)
+  setPicking(false)
+  if(w<24||h<24){statusLine.textContent='选区太小，请重新框选。';return}
+  const [r,g,b]=ctx.getImageData(left,top,1,1).data
+  const bg='#'+[r,g,b].map(v=>v.toString(16).padStart(2,'0')).join('')
+  addItem({cover:true,x:left+w/2,y:top+h/2,bw:w,bh:h,bg,radius:0,text:'新文字',
+    size:Math.max(24,Math.min(140,Math.round(h*.65))),color:r+g+b>390?'#202024':white})
+}
+canvas.onclick=()=>{if(input.hidden)select(null)}
+
+// 在 PNG 的 IEND 前加入私有辅助块，普通图片查看器会跳过该块。
+function crc32(bytes){
+  let crc=-1
+  for(const byte of bytes){
+    crc^=byte
+    for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0)
+  }
+  return (crc^-1)>>>0
+}
+function editablePNG(blob,json){
+  const chunk=new Uint8Array(json.length+12),view=new DataView(chunk.buffer)
+  view.setUint32(0,json.length)
+  chunk.set(new TextEncoder().encode('tpLP'),4)
+  chunk.set(json,8)
+  view.setUint32(chunk.length-4,crc32(chunk.subarray(4,-4)))
+  return new Blob([blob.slice(0,-12),chunk,blob.slice(-12)],{type:'image/png'})
+}
+function embeddedPlan(buffer){
+  const view=new DataView(buffer)
+  if(buffer.byteLength<20||view.getUint32(0)!==0x89504e47)return null
+  for(let pos=8;pos+12<=buffer.byteLength;){
+    const length=view.getUint32(pos),end=pos+8+length
+    if(end+4>buffer.byteLength)break
+    const type=view.getUint32(pos+4)
+    if(type===0x74704c50){
+      if(crc32(new Uint8Array(buffer,pos+4,length+4))!==view.getUint32(end))throw Error('PNG 编辑数据损坏')
+      return JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,pos+8,length)))
+    }
+    if(type===0x49454e44)break
+    pos=end+4
+  }
+  return null
+}
+function planData(){
+  return {values,styles,items,notes,base:baseImage?.src||''}
+}
+async function readPlan(file){
+  if(/\.html?$/i.test(file.name)){
+    // 只解析旧副本的 body 数据属性，不加载其中的页面或脚本。
+    const tag=(await file.text()).match(/<body\b[^>]*>/i)?.[0]
+    if(!tag)throw Error('没有副本数据')
+    const data=new DOMParser().parseFromString(tag,'text/html').body.dataset
+    if(!data.values)throw Error('不是训练计划副本')
+    return {values:JSON.parse(data.values),items:JSON.parse(data.items||'[]'),styles:JSON.parse(data.styles||'{}'),
+      notes:JSON.parse(data.notes||'null')||defaultNotes,base:data.base||''}
+  }
+  const bytes=await file.arrayBuffer()
+  const plan=embeddedPlan(bytes)
+  if(plan)return plan
+  // 首张历史训练图与内置模板的内容一一对应，按文件内容识别，避免误用同名图片。
+  if([161404,506130].includes(file.size)&&crypto.subtle){
+    const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))
+    const hash=Array.from(digest,v=>v.toString(16).padStart(2,'0')).join('')
+    if(hash==='f74e3fc8c2fe71c1dcc8c398d102c9257e43d0364ff798e701d5b5e6e54ad868')return {}
+    if(hash==='97c7d3ac891265ebe9533178d74c6ac96811af1de93fd873439640d496f7e726'){
+      // 这版旧图的两行注释分别上移了 10 和 12 个预览像素。
+      const s={}
+      for(let id=54;id<=57;id++){
+        const tag=id%2===0
+        s[id]={id,size:42,color:tag?purple:white,bg:tag?'#383047':'',dy:-(id<56?10:12)*1206/530}
+      }
+      const sticker=await createImageBitmap(file,996,2385,202,230)
+      const layer=document.createElement('canvas')
+      layer.width=202
+      layer.height=230
+      const brush=layer.getContext('2d')
+      brush.drawImage(sticker,0,0)
+      sticker.close()
+      const pixels=brush.getImageData(0,0,202,230),p=pixels.data
+      for(let i=0;i<p.length;i+=4)if(p[i]===27&&p[i+1]===27&&p[i+2]===29)p[i+3]=0
+      brush.putImageData(pixels,0,0)
+      return {styles:s,items:[{src:layer.toDataURL(),size:230,x:1097,y:2500}]}
+    }
+  }
+  const img=await createImageBitmap(file)
+  const tmp=document.createElement('canvas')
+  const ratio=Math.min(1,1206/img.width,2622/img.height)
+  tmp.width=Math.max(1,Math.round(img.width*ratio))
+  tmp.height=Math.max(1,Math.round(img.height*ratio))
+  tmp.getContext('2d').drawImage(img,0,0,tmp.width,tmp.height)
+  img.close()
+  return {base:tmp.toDataURL(),notes:[]}
+}
+async function loadImage(src){
+  if(typeof src!=='string'||!src.startsWith('data:image/png;base64,'))throw Error('图片格式不符')
+  const img=new Image()
+  img.src=src
+  await img.decode()
+  return img
+}
+async function loadPlan(data,name){
+  const {values:v={},styles:s={},items:list=[],notes:rows=defaultNotes,base=''}=data
+  if(!Array.isArray(list)||!Array.isArray(rows)||!rows.every(row=>Array.isArray(row)&&row.length===2&&row.every(t=>typeof t==='string'))
+    ||!Object.entries(v).every(([key,t])=>/^\d+$/.test(key)&&typeof t==='string')
+    ||!Object.entries(s).every(([key,t])=>String(t.id)===key&&Number.isFinite(t.size)&&t.id<(base?0:54)+2*rows.length&&Number.isInteger(t.id)&&t.id>=0)
+    ||!list.every(t=>Number.isFinite(t.x)&&Number.isFinite(t.y)&&t.id===undefined&&(t.frame||t.src||typeof t.text==='string')))throw Error('数据格式不符')
+  const image=base?await loadImage(base):null
+  await Promise.all(list.filter(t=>t.src).map(async t=>images.set(t,await loadImage(t.src))))
+  if(dirty&&!confirm('当前修改尚未保存。要放弃修改并切换计划吗？'))return
+  setPicking(false)
+  hideGuides()
+  baseImage=image
+  replaceProps(values,v)
+  replaceProps(styles,s)
+  items.splice(0,items.length,...list)
+  notes.splice(0,notes.length,...rows)
+  for(const layer of get('items').children)layer.replaceChildren()
+  undoStack.length=removed.length=0
+  dirty=false
+  groupKey=null
+  get('cover').hidden=!baseImage
+  get('source').textContent=name+(baseImage?' · 底图模式':' · 可编辑')
+  get('restore').hidden=true
+  listFrames()
+  input.hidden=true
+  items.forEach(attach)
+  render()
+  currentState=savedState=snapshot()
+  updateUndo()
+  statusLine.textContent=baseImage?'原图文字已合并，可框选改字或添加新元素。':''
+  get('start').close()
+}
+const start=get('start')
+get('open').onclick=()=>{
+  get('cancelOpen').hidden=false
+  get('openError').textContent=''
+  start.showModal()
+}
+get('cancelOpen').onclick=()=>start.close()
+get('choose').onclick=()=>get('sourceFile').click()
+get('template').onclick=()=>loadPlan({},'原始模板')
+get('sourceFile').onchange=async e=>{
+  const file=e.target.files[0]
+  if(!file)return
+  e.target.value=''
+  get('openError').textContent='正在读取…'
+  try{
+    await loadPlan(await readPlan(file),file.name)
+    get('openError').textContent=''
+  }catch{get('openError').textContent='无法读取该文件，请选择有效图片或本编辑器保存的 HTML 副本。'}
+}
+if(document.body.dataset.values){
+  loadPlan({...planData(),base:document.body.dataset.base||''},'已保存副本').catch(()=>get('open').click())
+}else{
+  loadPlan({},'原始模板').then(()=>start.showModal())
+}
+function edit(id){
+  active=id
+  const scale=canvas.getBoundingClientRect().width/canvas.width
+  const added=typeof id==='object'
+  const item=added?id:styles[id]
+  const f=bounds.get(item),w=added?770:Math.max(340,fields[id].w+50)
+  input.value=added?id.text:values[id]
+  input.style.width=w/1206*100+'%'
+  input.style.left=Math.max(0,Math.min(1206-w,f.x-w/2))/1206*100+'%'
+  const offset=Math.min(f.h/2,55)*scale+30
+  input.style.top='calc('+f.y/2622*100+'% + '+(f.y*scale>offset+25?-offset:offset)+'px)'
+  input.style.fontSize=Math.min(30,Math.max(16,item.size*scale))+'px'
+  input.hidden=false
+  updateUndo()
+  input.focus()
+  input.select()
+}
+input.onblur=()=>{
+  if(active!==null&&typeof active==='object'){
+    if(!input.value.trim())removeItem(active)
+    else if(active.text!==input.value){active.text=input.value;changed()}
+  }else if(active!==null&&input.value!==values[active]){
+    values[active]=input.value
+    changed()
+  }
+  active=null
+  input.hidden=true
+  updateUndo()
+}
+input.onkeydown=e=>{
+  if(e.isComposing)return
+  if(e.key==='Escape')active=null
+  if(e.key==='Enter'||e.key==='Escape')input.blur()
+}
+function download(blob,ext,editable=false){
+  const date=(!baseImage&&values[0]||'').match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/)
+  const suffix=date?'-'+date.slice(1).map(n=>n.padStart(2,'0')).join('-'):''
+  const a=document.createElement('a')
+  a.download='训练计划'+suffix+(editable?'-可编辑':'')+'.'+ext
+  a.href=URL.createObjectURL(blob)
+  a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+document.querySelector('#png').onclick=()=>{
+  input.blur()
+  canvas.toBlob(blob=>download(blob,'png'))
+}
+get('project').onclick=()=>{
+  input.blur()
+  const state=currentState
+  // 在异步编码前固定当前文字与布局。
+  const frozen=new TextEncoder().encode(JSON.stringify(planData()))
+  canvas.toBlob(blob=>{
+    if(!blob){statusLine.textContent='保存失败，请重试。';return}
+    download(editablePNG(blob,frozen),'png',true)
+    savedState=state
+    dirty=currentState!==state
+    if(!dirty)statusLine.textContent='已请求下载可编辑 PNG。下次打开原文件即可继续修改。'
+  },'image/png')
+}
+document.querySelector('#save').onclick=()=>{
+  input.blur()
+  const copy=document.documentElement.cloneNode(true)
+  for(const layer of copy.querySelectorAll('#items > div'))layer.replaceChildren()
+  copy.querySelector('#status').textContent=''
+  copy.querySelector('#source').textContent=''
+  copy.querySelector('#openError').textContent=''
+  copy.querySelector('section').classList.remove('picking')
+  copy.querySelector('#undo').disabled=true
+  copy.querySelector('#undo').textContent='↶ 撤销上一步'
+  copy.querySelector('body').dataset.values=JSON.stringify(values)
+  copy.querySelector('body').dataset.items=JSON.stringify(items)
+  copy.querySelector('body').dataset.styles=JSON.stringify(styles)
+  copy.querySelector('body').dataset.notes=JSON.stringify(notes)
+  copy.querySelector('body').dataset.base=baseImage?.src||''
+  const html='<!doctype html>\n'+copy.outerHTML
+  download(new Blob([html],{type:'text/html;charset=utf-8'}),'html')
+  groupKey=null
+  savedState=currentState
+  dirty=false
+  statusLine.textContent='已请求下载副本，请检查浏览器的下载列表。'
+}
+window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=''}}
+</script>
+</html>
